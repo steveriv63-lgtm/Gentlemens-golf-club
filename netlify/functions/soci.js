@@ -2,6 +2,10 @@ const crypto = require('node:crypto');
 const { Pool } = require('pg');
 
 let pool;
+function docDb(){if(!pool) pool=new Pool({connectionString:process.env.DATABASE_URL,max:2,connectionTimeoutMillis:5000,idleTimeoutMillis:10000});return pool;}
+async function loadDocumenti(){try{const {rows}=await docDb().query('SELECT id,titolo,descrizione FROM documenti WHERE pubblicato=TRUE ORDER BY data_pubblicazione DESC,id DESC');return rows.map(r=>`<article style="border-top:1px solid #ddd;padding:18px 0"><h3>${esc(r.titolo)}</h3><p>${esc(r.descrizione)}</p><a href="/area-soci.html?pdf=${esc(r.id)}">Scarica PDF</a></article>`).join('') || '<p>Nessun documento presente.</p>';}catch(e){return '<p>Documenti temporaneamente non disponibili.</p>';}}
+async function downloadPDF(id){if(!/^[1-9]\d{0,18}$/.test(id))return response(400,'Richiesta non valida');try{const {rows}=await docDb().query('SELECT contenuto,nome_file FROM documenti WHERE id=$1 AND pubblicato=TRUE',[id]);if(!rows.length)return response(404,'Documento non trovato');const r=rows[0];return {statusCode:200,isBase64Encoded:true,body:r.contenuto.toString('base64'),headers:{'Content-Type':'application/pdf','Content-Disposition':`attachment; filename="${String(r.nome_file).replace(/[^a-zA-Z0-9._-]/g,'_') || 'documento.pdf'}"`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}};}catch(e){return response(503,'Documento temporaneamente non disponibile');}}
+
 
 async function loadComunicazioni() {
   try {
@@ -91,7 +95,7 @@ const members = async (section = '') => {
         <div class="eyebrow" style="color:#a37f4a">02 / La nostra storia</div>
         <h2>Documenti del Club</h2>
         <p>Statuto, verbali e documentazione sociale.</p>
-        <p><em>Archivio documenti in preparazione.</em></p>
+        ${await loadDocumenti()}
         ${back}
       </section>`);
   }
@@ -147,4 +151,4 @@ const members = async (section = '') => {
 };
 
 
-exports.handler=async event=>{const secret=process.env.AREA_SOCI_SESSION_SECRET,encoded=process.env.AREA_SOCI_PASSWORD_HASH;if(!secret||secret.length<40||!encoded)return response(503,html('Configurazione necessaria','<section class="panel"><h2>Area Soci in preparazione</h2><p>L’accesso non è ancora configurato. Contatta il Presidente del Club.</p></section>'));const cookie=event.headers.cookie||event.headers.Cookie||'';if(event.httpMethod==='POST'){const body=Buffer.from(event.body||'',event.isBase64Encoded?'base64':'utf8').toString('utf8');if(body.length>1024)return response(413,login('Richiesta troppo lunga.'));const params=new URLSearchParams(body);if(params.get('action')==='logout')return response(303,'',{Location:'/area-soci.html','Set-Cookie':`${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`});const pass=params.get('password')||'';if(checkPassword(pass,encoded)){const exp=String(Date.now()+DAYS*86400000);return response(303,'',{Location:'/area-soci.html','Set-Cookie':`${COOKIE}=${exp}.${sign(exp,secret)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${DAYS*86400}`})}return response(401,login('Password non corretta. Riprova.'))}if(event.httpMethod!=='GET')return response(405,'Metodo non consentito');return response(200,validSession(cookie,secret)?await members(event.queryStringParameters?.sezione || ''):login())};
+exports.handler=async event=>{const secret=process.env.AREA_SOCI_SESSION_SECRET,encoded=process.env.AREA_SOCI_PASSWORD_HASH;if(!secret||secret.length<40||!encoded)return response(503,html('Configurazione necessaria','<section class="panel"><h2>Area Soci in preparazione</h2><p>L’accesso non è ancora configurato. Contatta il Presidente del Club.</p></section>'));const cookie=event.headers.cookie||event.headers.Cookie||'';if(event.httpMethod==='POST'){const body=Buffer.from(event.body||'',event.isBase64Encoded?'base64':'utf8').toString('utf8');if(body.length>1024)return response(413,login('Richiesta troppo lunga.'));const params=new URLSearchParams(body);if(params.get('action')==='logout')return response(303,'',{Location:'/area-soci.html','Set-Cookie':`${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`});const pass=params.get('password')||'';if(checkPassword(pass,encoded)){const exp=String(Date.now()+DAYS*86400000);return response(303,'',{Location:'/area-soci.html','Set-Cookie':`${COOKIE}=${exp}.${sign(exp,secret)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${DAYS*86400}`})}return response(401,login('Password non corretta. Riprova.'))}if(event.httpMethod!=='GET')return response(405,'Metodo non consentito');if(event.queryStringParameters?.pdf && validSession(cookie,secret))return await downloadPDF(event.queryStringParameters.pdf);return response(200,validSession(cookie,secret)?await members(event.queryStringParameters?.sezione || ''):login())};
