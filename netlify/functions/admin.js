@@ -252,6 +252,7 @@ async function dashboard() {
 
   return `<h2>Benvenuto, Presidente!</h2>
   <p>Da qui puoi gestire le comunicazioni del Club.</p>
+  <a class="btn" href="/.netlify/functions/galleria-admin">Gestione Galleria Fotografica</a>
   <hr>
   <h2>Nuova comunicazione</h2>
   <form method="post" action="${PATH}">
