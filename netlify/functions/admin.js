@@ -162,6 +162,21 @@ const logout = `<form method="post" action="${PATH}">
 </form>`;
 
 async function dashboard() {
+  try {
+    await db().query(`CREATE TABLE IF NOT EXISTS documenti (
+      id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      titolo TEXT NOT NULL,
+      descrizione TEXT NOT NULL DEFAULT '',
+      nome_file TEXT NOT NULL,
+      contenuto BYTEA NOT NULL,
+      data_pubblicazione TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      pubblicato BOOLEAN NOT NULL DEFAULT TRUE,
+      CHECK (octet_length(contenuto) <= 2097152)
+    )`);
+  } catch (error) {
+    console.error("Creazione tabella documenti:", error.code || "database");
+  }
+
   const result = await db().query(
     "SELECT id, titolo, messaggio, data_pubblicazione, pubblicata FROM comunicazioni ORDER BY data_pubblicazione DESC, id DESC"
   );
