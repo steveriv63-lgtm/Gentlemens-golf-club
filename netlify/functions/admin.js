@@ -17,6 +17,7 @@ function db() {
       connectionTimeoutMillis: 5000,
       idleTimeoutMillis: 10000
     });
+    pool.on("error", err => console.error("Connessione database interrotta:", err.code || "database"));
   }
   return pool;
 }
