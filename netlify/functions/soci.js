@@ -55,6 +55,20 @@ function sign(data,secret){return crypto.createHmac('sha256',secret).update(data
 function validSession(cookie,secret){const m=(cookie||'').match(/(?:^|;\s*)ggc_soci_session=([^;]+)/);if(!m)return false;const [exp,sig]=decodeURIComponent(m[1]).split('.');if(!exp||!sig||!/^[0-9]+$/.test(exp))return false;const expected=sign(exp,secret);const a=Buffer.from(sig),b=Buffer.from(expected);return a.length===b.length&&crypto.timingSafeEqual(a,b)&&Number(exp)>Date.now()&&Number(exp)<Date.now()+DAYS*86400000+60000}
 function checkPassword(password,encoded){const parts=(encoded||'').split(':');if(parts.length!==3||parts[0]!=='pbkdf2-sha256')return false;const salt=Buffer.from(parts[1],'base64'),expected=Buffer.from(parts[2],'base64');if(salt.length!==16||expected.length!==32)return false;const actual=crypto.pbkdf2Sync(password,salt,210000,32,'sha256');return crypto.timingSafeEqual(actual,expected)}
 const login=(error='')=>html('Accesso Soci',`<section class="panel login-panel"><div class="eyebrow" style="color:#a37f4a">Ingresso riservato</div><h2>Benvenuti nella Clubhouse</h2><p>Uno spazio dedicato ai Gentlemen. Inserisci la password condivisa del Club per entrare.</p>${error?`<p class="error" role="alert">${esc(error)}</p>`:''}<form method="post" action="/area-soci.html"><label for="password">Password del Club</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="200"><button type="submit">Entra nella Clubhouse →</button></form><p><small>La sessione rimane valida fino a 30 giorni.</small></p></section>`);
+
+const torneoFields = [["edizione", "Edizione", 200], ["destinazione", "Destinazione", 200], ["date", "Date del viaggio", 200], ["programma", "Programma giornaliero", 6000], ["golf", "Campi e orari di partenza", 4000], ["ristoranti", "Ristoranti e serate", 4000], ["partecipanti", "Partecipanti", 3000], ["regolamento", "Regolamento", 6000]];
+async function loadTorneo(){
+ try{
+ const {rows}=await docDb().query('SELECT pubblicato,aggiornato FROM torneo WHERE id=1 AND pubblicato IS NOT NULL');
+ if(!rows.length)return '<p><em>Programma in arrivo.</em></p>';
+ const v=rows[0].pubblicato;
+ const sections=torneoFields.slice(3).map(([k,label])=>v[k]?`<article style="border-top:1px solid #ddd;padding:22px 0;overflow-wrap:anywhere"><h3>${esc(label)}</h3><p style="white-space:pre-wrap">${esc(v[k])}</p></article>`:'').join('');
+ const ids=Array.isArray(v.allegati)?v.allegati:[];
+ const docs=ids.length?(await docDb().query('SELECT id,titolo FROM documenti WHERE pubblicato=TRUE AND id=ANY($1::bigint[]) ORDER BY id DESC',[ids])).rows:[];
+ return `<div style="background:#062747;color:white;padding:25px;border-bottom:4px solid #c9a66b;overflow-wrap:anywhere"><h3 style="color:white">${esc(v.edizione||'')}</h3><h2 style="color:white">${esc(v.destinazione||'')}</h2><p style="color:#e3eaf0">${esc(v.date||'')}</p></div>${sections}${docs.length?'<h3>Allegati PDF</h3>'+docs.map(d=>`<p><a href="/area-soci.html?pdf=${esc(d.id)}">${esc(d.titolo)} – Scarica PDF</a></p>`).join(''):''}`;
+ }catch(e){if(e.code==='42P01')return '<p><em>Programma in arrivo.</em></p>';console.error('Errore torneo:',e.code||'database');return '<p>Programma temporaneamente non disponibile.</p>';}
+}
+
 const members = async (section = '') => {
   const welcome = `
     <section class="panel welcome">
@@ -107,7 +121,7 @@ const members = async (section = '') => {
         <div class="eyebrow" style="color:#a37f4a">03 / Sul green</div>
         <h2>Prossima Gentlemen’s Cup</h2>
         <p>Programma, campi da golf, appuntamenti e informazioni organizzative.</p>
-        <p><em>Programma in arrivo.</em></p>
+        ${await loadTorneo()}
         ${back}
       </section>`);
   }
