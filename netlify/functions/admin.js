@@ -184,6 +184,33 @@ async function uploadDocumento(event) {
   return redirect();
 }
 
+
+const torneoFields = [["edizione", "Edizione", 200], ["destinazione", "Destinazione", 200], ["date", "Date del viaggio", 200], ["programma", "Programma giornaliero", 6000], ["golf", "Campi e orari di partenza", 4000], ["ristoranti", "Ristoranti e serate", 4000], ["partecipanti", "Partecipanti", 3000], ["regolamento", "Regolamento", 6000]];
+async function torneoTable(){
+ await db().query("CREATE TABLE IF NOT EXISTS torneo (id INTEGER PRIMARY KEY CHECK(id=1), bozza JSONB NOT NULL DEFAULT '{}'::jsonb, pubblicato JSONB, aggiornato TIMESTAMPTZ)");
+}
+async function torneoAdmin(){
+ try {
+ await torneoTable();
+ const {rows}=await db().query('SELECT bozza,pubblicato FROM torneo WHERE id=1');
+ const r=rows[0] || {}, v=r.bozza || {};
+ const docs=(await db().query('SELECT id,titolo FROM documenti WHERE pubblicato=TRUE ORDER BY id DESC')).rows;
+ const inputs=torneoFields.map(([k,label,max])=>`<label for="t_${k}">${label}</label>${max<=200?`<input id="t_${k}" name="${k}" maxlength="${max}" value="${esc(v[k])}">`:`<textarea id="t_${k}" name="${k}" maxlength="${max}">${esc(v[k])}</textarea>`}`).join('');
+ const attachments=docs.map(d=>`<label><input style="display:inline;width:auto" type="checkbox" name="allegati" value="${esc(d.id)}" ${(v.allegati||[]).includes(String(d.id))?'checked':''}> ${esc(d.titolo)}</label>`).join('');
+ return `<hr><h2>Prossima Gentlemen’s Cup</h2><p>${r.pubblicato?'Programma pubblicato. Le bozze non modificano la versione visibile ai soci.':'Nessun programma pubblicato.'}</p><form method="post" action="${PATH}">${inputs}<h3>Allegati PDF</h3><p>Seleziona i documenti già pubblicati nell’archivio del Club.</p>${attachments||'<p>Nessun PDF disponibile.</p>'}<button name="action" value="torneo_bozza">Salva bozza</button> <button name="action" value="torneo_pubblica">Pubblica programma / modifiche</button></form>`;
+ } catch(e){console.error('Errore torneo:',e.code||'database');return '<hr><h2>Prossima Gentlemen’s Cup</h2><p>Gestione torneo temporaneamente non disponibile.</p>';}
+}
+async function saveTorneo(params,action){
+ const v={};
+ for(const [k,label,max] of torneoFields){v[k]=(params.get(k)||'').trim();if(v[k].length>max)return response(400,'<h2>Campo troppo lungo</h2>');}
+ if(action==='torneo_pubblica' && (!v.edizione||!v.destinazione))return response(400,`<h2>Inserisci edizione e destinazione</h2><a href="${PATH}">Torna al pannello</a>`);
+ v.allegati=[...new Set(params.getAll('allegati').filter(x=>/^[1-9]\d{0,18}$/.test(x)))].slice(0,100);
+ await torneoTable();
+ const publish=action==='torneo_pubblica';
+ await db().query('INSERT INTO torneo(id,bozza,pubblicato,aggiornato) VALUES(1,$1::jsonb,CASE WHEN $2 THEN $1::jsonb ELSE NULL END,CASE WHEN $2 THEN NOW() ELSE NULL END) ON CONFLICT(id) DO UPDATE SET bozza=EXCLUDED.bozza,pubblicato=CASE WHEN $2 THEN EXCLUDED.bozza ELSE torneo.pubblicato END,aggiornato=CASE WHEN $2 THEN NOW() ELSE torneo.aggiornato END',[JSON.stringify(v),publish]);
+ return redirect();
+}
+
 async function dashboard() {
   const result = await db().query(
     "SELECT id, titolo, messaggio, data_pubblicazione, pubblicata FROM comunicazioni ORDER BY data_pubblicazione DESC, id DESC"
@@ -238,7 +265,7 @@ async function dashboard() {
   <hr>
   <h2>Archivio delle comunicazioni</h2>
   ${archive || "<p>Nessuna comunicazione presente.</p>"}
-  ${await documentiAdmin()}<hr>${logout}`;
+  ${await documentiAdmin()}${await torneoAdmin()}<hr>${logout}`;
 }
 
 exports.handler = async event => {
@@ -301,6 +328,7 @@ exports.handler = async event => {
         return response(401, login("Accedi nuovamente."));
       }
 
+      if (action === "torneo_bozza" || action === "torneo_pubblica") return await saveTorneo(params,action);
       const id = params.get("id") || "";
       const titolo = (params.get("titolo") || "").trim();
       const messaggio = (params.get("messaggio") || "").trim();
