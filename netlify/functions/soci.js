@@ -50,5 +50,101 @@ function sign(data,secret){return crypto.createHmac('sha256',secret).update(data
 function validSession(cookie,secret){const m=(cookie||'').match(/(?:^|;\s*)ggc_soci_session=([^;]+)/);if(!m)return false;const [exp,sig]=decodeURIComponent(m[1]).split('.');if(!exp||!sig||!/^[0-9]+$/.test(exp))return false;const expected=sign(exp,secret);const a=Buffer.from(sig),b=Buffer.from(expected);return a.length===b.length&&crypto.timingSafeEqual(a,b)&&Number(exp)>Date.now()&&Number(exp)<Date.now()+DAYS*86400000+60000}
 function checkPassword(password,encoded){const parts=(encoded||'').split(':');if(parts.length!==3||parts[0]!=='pbkdf2-sha256')return false;const salt=Buffer.from(parts[1],'base64'),expected=Buffer.from(parts[2],'base64');if(salt.length!==16||expected.length!==32)return false;const actual=crypto.pbkdf2Sync(password,salt,210000,32,'sha256');return crypto.timingSafeEqual(actual,expected)}
 const login=(error='')=>html('Accesso Soci',`<section class="panel login-panel"><div class="eyebrow" style="color:#a37f4a">Ingresso riservato</div><h2>Benvenuti nella Clubhouse</h2><p>Uno spazio dedicato ai Gentlemen. Inserisci la password condivisa del Club per entrare.</p>${error?`<p class="error" role="alert">${esc(error)}</p>`:''}<form method="post" action="/area-soci.html"><label for="password">Password del Club</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="200"><button type="submit">Entra nella Clubhouse →</button></form><p><small>La sessione rimane valida fino a 30 giorni.</small></p></section>`);
-const members=async()=>html('Clubhouse Soci',`<section class="panel welcome"><div><div class="eyebrow" style="color:#a37f4a">Gentlemen’s Golf Club</div><h2>Benvenuti, Gentlemen!</h2><p>La nostra clubhouse privata: notizie, appuntamenti e vita del Club.</p></div><form class="logout" method="post" action="/area-soci.html"><input type="hidden" name="action" value="logout"><button type="submit">Esci dall’Area Soci</button></form></section><section class="cards"><article class="card"><div class="num">01 / Dal Presidente</div><h3>Comunicazioni</h3><p>Avvisi, aggiornamenti e messaggi dedicati ai soci del Gentlemen’s Golf Club.</p>${await loadComunicazioni()}</article><article class="card"><div class="num">02 / La nostra storia</div><h3>Documenti del Club</h3><p>Spazio per statuto, verbali e documentazione sociale.</p><p><em>Documenti da inserire</em></p></article><article class="card"><div class="num">03 / Sul green</div><h3>Prossima Gentlemen’s Cup</h3><p>Programma, appuntamenti e informazioni organizzative della prossima edizione.</p><p><em>Programma in arrivo</em></p></article></section>`);
-exports.handler=async event=>{const secret=process.env.AREA_SOCI_SESSION_SECRET,encoded=process.env.AREA_SOCI_PASSWORD_HASH;if(!secret||secret.length<40||!encoded)return response(503,html('Configurazione necessaria','<section class="panel"><h2>Area Soci in preparazione</h2><p>L’accesso non è ancora configurato. Contatta il Presidente del Club.</p></section>'));const cookie=event.headers.cookie||event.headers.Cookie||'';if(event.httpMethod==='POST'){const body=Buffer.from(event.body||'',event.isBase64Encoded?'base64':'utf8').toString('utf8');if(body.length>1024)return response(413,login('Richiesta troppo lunga.'));const params=new URLSearchParams(body);if(params.get('action')==='logout')return response(303,'',{Location:'/area-soci.html','Set-Cookie':`${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`});const pass=params.get('password')||'';if(checkPassword(pass,encoded)){const exp=String(Date.now()+DAYS*86400000);return response(303,'',{Location:'/area-soci.html','Set-Cookie':`${COOKIE}=${exp}.${sign(exp,secret)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${DAYS*86400}`})}return response(401,login('Password non corretta. Riprova.'))}if(event.httpMethod!=='GET')return response(405,'Metodo non consentito');return response(200,validSession(cookie,secret)?await members():login())};
+const members = async (section = '') => {
+  const welcome = `
+    <section class="panel welcome">
+      <div>
+        <div class="eyebrow" style="color:#a37f4a">
+          Gentlemen’s Golf Club
+        </div>
+        <h2>Benvenuti, Gentlemen!</h2>
+        <p>La nostra clubhouse privata: notizie, appuntamenti e vita del Club.</p>
+      </div>
+      <form class="logout" method="post" action="/area-soci.html">
+        <input type="hidden" name="action" value="logout">
+        <button type="submit">Esci dall’Area Soci</button>
+      </form>
+    </section>`;
+
+  const back = `
+    <p style="margin-top:30px">
+      <a href="/area-soci.html"
+         style="display:inline-block;background:#0c3a68;color:white;padding:14px 22px;text-decoration:none;border-radius:3px">
+        ← Torna alla Clubhouse
+      </a>
+    </p>`;
+
+  if (section === 'comunicazioni') {
+    return html('Comunicazioni del Presidente', `
+      <section class="panel">
+        <div class="eyebrow" style="color:#a37f4a">01 / Dal Presidente</div>
+        <h2>Comunicazioni del Presidente</h2>
+        <p>Notizie, aggiornamenti e messaggi dedicati ai Gentlemen.</p>
+        ${await loadComunicazioni()}
+        ${back}
+      </section>`);
+  }
+
+  if (section === 'documenti') {
+    return html('Documenti del Club', `
+      <section class="panel">
+        <div class="eyebrow" style="color:#a37f4a">02 / La nostra storia</div>
+        <h2>Documenti del Club</h2>
+        <p>Statuto, verbali e documentazione sociale.</p>
+        <p><em>Archivio documenti in preparazione.</em></p>
+        ${back}
+      </section>`);
+  }
+
+  if (section === 'torneo') {
+    return html('Prossima Gentlemen’s Cup', `
+      <section class="panel">
+        <div class="eyebrow" style="color:#a37f4a">03 / Sul green</div>
+        <h2>Prossima Gentlemen’s Cup</h2>
+        <p>Programma, campi da golf, appuntamenti e informazioni organizzative.</p>
+        <p><em>Programma in arrivo.</em></p>
+        ${back}
+      </section>`);
+  }
+
+  const linkStyle = 'display:inline-block;background:#0c3a68;color:white;padding:12px 20px;text-decoration:none;border-radius:3px;margin-top:12px';
+
+  return html('Clubhouse Soci', `
+    ${welcome}
+    <section class="cards">
+
+      <article class="card">
+        <div class="num">01 / Dal Presidente</div>
+        <div style="font-size:36px;margin:20px 0">✉</div>
+        <h3>Comunicazioni</h3>
+        <p>Notizie, aggiornamenti e messaggi del Presidente.</p>
+        <a style="${linkStyle}" href="/area-soci.html?sezione=comunicazioni">
+          Accedi →
+        </a>
+      </article>
+
+      <article class="card">
+        <div class="num">02 / La nostra storia</div>
+        <div style="font-size:36px;margin:20px 0">▤</div>
+        <h3>Documenti del Club</h3>
+        <p>Statuto, verbali e documentazione sociale.</p>
+        <a style="${linkStyle}" href="/area-soci.html?sezione=documenti">
+          Accedi →
+        </a>
+      </article>
+
+      <article class="card">
+        <div class="num">03 / Sul green</div>
+        <div style="font-size:36px;margin:20px 0">⚑</div>
+        <h3>Prossima Gentlemen’s Cup</h3>
+        <p>Programma e informazioni sulla prossima edizione.</p>
+        <a style="${linkStyle}" href="/area-soci.html?sezione=torneo">
+          Accedi →
+        </a>
+      </article>
+
+    </section>`);
+};
+
+
+exports.handler=async event=>{const secret=process.env.AREA_SOCI_SESSION_SECRET,encoded=process.env.AREA_SOCI_PASSWORD_HASH;if(!secret||secret.length<40||!encoded)return response(503,html('Configurazione necessaria','<section class="panel"><h2>Area Soci in preparazione</h2><p>L’accesso non è ancora configurato. Contatta il Presidente del Club.</p></section>'));const cookie=event.headers.cookie||event.headers.Cookie||'';if(event.httpMethod==='POST'){const body=Buffer.from(event.body||'',event.isBase64Encoded?'base64':'utf8').toString('utf8');if(body.length>1024)return response(413,login('Richiesta troppo lunga.'));const params=new URLSearchParams(body);if(params.get('action')==='logout')return response(303,'',{Location:'/area-soci.html','Set-Cookie':`${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`});const pass=params.get('password')||'';if(checkPassword(pass,encoded)){const exp=String(Date.now()+DAYS*86400000);return response(303,'',{Location:'/area-soci.html','Set-Cookie':`${COOKIE}=${exp}.${sign(exp,secret)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${DAYS*86400}`})}return response(401,login('Password non corretta. Riprova.'))}if(event.httpMethod!=='GET')return response(405,'Metodo non consentito');return response(200,validSession(cookie,secret)?await members(event.queryStringParameters?.sezione || ''):login())};
