@@ -1,8 +1,36 @@
-
 const crypto = require("node:crypto");
+const { Pool } = require("pg");
 
 const COOKIE = "ggc_admin_session";
 const DURATION = 12 * 60 * 60;
+const PATH = "/.netlify/functions/admin";
+
+let pool;
+function db() {
+  if (!process.env.DATABASE_URL) {
+    throw new Error("Database non configurato");
+  }
+  if (!pool) {
+    pool = new Pool({
+      connectionString: process.env.DATABASE_URL,
+      max: 2,
+      connectionTimeoutMillis: 5000,
+      idleTimeoutMillis: 10000
+    });
+  }
+  return pool;
+}
+
+const esc = s => String(s ?? "").replace(
+  /[&<>"']/g,
+  c => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  }[c])
+);
 
 function page(content) {
   return `<!doctype html>
@@ -13,20 +41,40 @@ function page(content) {
 <title>Amministrazione | Gentlemen's Golf Club</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:#102c4d;font-family:Georgia,serif;color:#173553;padding:20px}
-main{width:min(100%,540px);background:#fffdf8;border-radius:15px;padding:38px;box-shadow:0 15px 50px #061b35}
-small{color:#a37f4a;letter-spacing:2px;text-transform:uppercase}
-h1{font-size:29px;margin:15px 0}
+body{margin:0;min-height:100vh;background:#102c4d;font-family:Georgia,serif;color:#173553;padding:30px 15px}
+header{text-align:center;color:#fff;margin:25px auto}
+header small{color:#d5b479;letter-spacing:3px}
+header h1{font-size:36px;margin:15px 0}
+header p{color:#d5b479;font-style:italic}
+main{width:min(100%,850px);margin:auto;background:#fffdf8;border-radius:15px;padding:clamp(20px,5vw,38px);box-shadow:0 15px 50px #061b35}
+h2{font-size:25px;margin-top:0}
 p{line-height:1.6}
-input{display:block;width:100%;padding:14px;margin:20px 0;border:1px solid #ccd3dc;border-radius:7px;font-size:16px}
-button{background:#173b65;color:white;border:0;border-radius:7px;padding:14px 24px;cursor:pointer;font-size:15px}
+label{display:block;font-weight:bold;margin:16px 0 8px}
+input:not([type=hidden]),textarea{display:block;width:100%;padding:14px;border:1px solid #ccd3dc;border-radius:7px;font:16px Arial,sans-serif}
+textarea{min-height:160px;resize:vertical}
+button,.btn{display:inline-block;background:#173b65;color:white;border:0;border-radius:7px;padding:12px 20px;cursor:pointer;font-size:15px;text-decoration:none;margin-top:12px}
+.danger{background:#a52828}
 .error{color:#a52828}
+article{border:1px solid #dce1e6;border-left:4px solid #b59660;padding:20px;margin:15px 0;border-radius:6px;overflow-wrap:anywhere}
+article h3{margin:0 0 10px}
+article p{white-space:pre-wrap}
+article small{color:#697a8a}
+details{margin-top:15px}
+summary{cursor:pointer}
+hr{border:0;border-top:1px solid #dce1e6;margin:30px 0}
+footer{text-align:center;color:white;margin:25px}
+footer a{color:white}
 </style>
 </head>
-<body><main>
-<small>Gentlemen's Golf Club</small>
-${content}
-</main></body></html>`;
+<body>
+<header>
+<small>GENTLEMEN'S GOLF CLUB</small>
+<h1>Ufficio del Presidente</h1>
+<p>Semm Secularum</p>
+</header>
+<main>${content}</main>
+<footer><a href="/index.html">Torna al sito del Club</a></footer>
+</body></html>`;
 }
 
 function response(statusCode, content, cookie) {
@@ -40,6 +88,18 @@ function response(statusCode, content, cookie) {
       ...(cookie ? { "Set-Cookie": cookie } : {})
     },
     body: page(content)
+  };
+}
+
+function redirect(cookie) {
+  return {
+    statusCode: 303,
+    headers: {
+      Location: PATH,
+      "Cache-Control": "no-store",
+      ...(cookie ? { "Set-Cookie": cookie } : {})
+    },
+    body: ""
   };
 }
 
@@ -85,68 +145,194 @@ function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(actual, expected);
 }
 
+function login(error = "") {
+  return `<h2>Accesso amministratore</h2>
+  <p>Area riservata al Presidente del Club.</p>
+  ${error ? `<p class="error">${esc(error)}</p>` : ""}
+  <form method="post" action="${PATH}">
+  <input type="hidden" name="action" value="login">
+  <input type="password" name="password" placeholder="Password amministratore" autocomplete="current-password" maxlength="256" required>
+  <button>Accedi</button>
+  </form>`;
+}
+
+const logout = `<form method="post" action="${PATH}">
+<input type="hidden" name="action" value="logout">
+<button>Esci dall'amministrazione</button>
+</form>`;
+
+async function dashboard() {
+  const result = await db().query(
+    "SELECT id, titolo, messaggio, data_pubblicazione, pubblicata FROM comunicazioni ORDER BY data_pubblicazione DESC, id DESC"
+  );
+
+  const archive = result.rows.map(row => {
+    const id = esc(row.id);
+    const date = new Date(row.data_pubblicazione).toLocaleString(
+      "it-IT", { timeZone: "Europe/Rome" }
+    );
+
+    return `<article>
+    <h3>${esc(row.titolo)}</h3>
+    <small>${esc(date)} · ${row.pubblicata ? "Pubblicata" : "Non pubblicata"}</small>
+    <p>${esc(row.messaggio)}</p>
+    <details>
+    <summary>Modifica comunicazione</summary>
+    <form method="post" action="${PATH}">
+    <input type="hidden" name="action" value="edit">
+    <input type="hidden" name="id" value="${id}">
+    <label>Titolo</label>
+    <input name="titolo" maxlength="200" value="${esc(row.titolo)}" required>
+    <label>Messaggio</label>
+    <textarea name="messaggio" maxlength="10000" required>${esc(row.messaggio)}</textarea>
+    <button>Salva modifiche</button>
+    </form>
+    </details>
+    <details>
+    <summary>Elimina comunicazione</summary>
+    <p>La cancellazione è definitiva.</p>
+    <form method="post" action="${PATH}">
+    <input type="hidden" name="action" value="delete">
+    <input type="hidden" name="id" value="${id}">
+    <button class="danger">Conferma eliminazione</button>
+    </form>
+    </details>
+    </article>`;
+  }).join("");
+
+  return `<h2>Benvenuto, Presidente!</h2>
+  <p>Da qui puoi gestire le comunicazioni del Club.</p>
+  <hr>
+  <h2>Nuova comunicazione</h2>
+  <form method="post" action="${PATH}">
+  <input type="hidden" name="action" value="publish">
+  <label>Titolo</label>
+  <input name="titolo" maxlength="200" required>
+  <label>Messaggio del Presidente</label>
+  <textarea name="messaggio" maxlength="10000" required></textarea>
+  <button>Pubblica comunicazione</button>
+  </form>
+  <hr>
+  <h2>Archivio delle comunicazioni</h2>
+  ${archive || "<p>Nessuna comunicazione presente.</p>"}
+  <hr>${logout}`;
+}
+
 exports.handler = async event => {
   const secret = process.env.AREA_SOCI_SESSION_SECRET;
   const hash = process.env.ADMIN_PASSWORD_HASH;
 
   if (!secret || !hash) {
-    return response(503, "<h1>Amministrazione in preparazione</h1><p>Configurazione da completare.</p>");
+    return response(503, "<h2>Amministrazione in preparazione</h2><p>Configurazione da completare.</p>");
   }
 
   const loggedIn = validSession(event, secret);
 
-  if (event.httpMethod === "POST") {
-    const origin = event.headers.origin;
-    const host = event.headers.host;
-    if (!origin || !host || origin !== "https://" + host) {
-      return response(403, "<h1>Richiesta non autorizzata</h1>");
-    }
+  try {
+    if (event.httpMethod === "POST") {
+      const origin = event.headers.origin;
+      const host = event.headers.host;
 
-    const params = new URLSearchParams(event.body || "");
-    const action = params.get("action");
-
-    if (action === "logout") {
-      return response(200, "<h1>Accesso terminato</h1><p>Hai effettuato la disconnessione.</p>",
-        `${COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0`);
-    }
-
-    if (action === "login") {
-      const password = params.get("password") || "";
-      if (password.length <= 256 && verifyPassword(password, hash)) {
-        const expiry = String(Date.now() + DURATION * 1000);
-        const token = expiry + "." + sign(expiry, secret);
-        return response(200,
-          "<h1>Benvenuto, Presidente!</h1><p>Accesso amministratore riuscito.</p><p>Il pannello per pubblicare le comunicazioni sarà il prossimo passo.</p>",
-          `${COOKIE}=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${DURATION}`);
+      if (!origin || !host || origin !== "https://" + host) {
+        return response(403, "<h2>Richiesta non autorizzata</h2>");
       }
-      return response(401,
-        `<h1>Accesso amministratore</h1><p class="error">Password non corretta.</p>
-        <form method="post"><input type="hidden" name="action" value="login">
-        <input type="password" name="password" placeholder="Password amministratore" required>
-        <button>Accedi</button></form>`);
+
+      const body = Buffer.from(
+        event.body || "",
+        event.isBase64Encoded ? "base64" : "utf8"
+      ).toString("utf8");
+
+      if (body.length > 150000) {
+        return response(413, "<h2>Richiesta troppo lunga</h2>");
+      }
+
+      const params = new URLSearchParams(body);
+      const action = params.get("action");
+
+      if (action === "logout") {
+        return redirect(
+          `${COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0`
+        );
+      }
+
+      if (action === "login") {
+        const password = params.get("password") || "";
+
+        if (password.length <= 256 && verifyPassword(password, hash)) {
+          const expiry = String(Date.now() + DURATION * 1000);
+          const token = expiry + "." + sign(expiry, secret);
+
+          return redirect(
+            `${COOKIE}=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${DURATION}`
+          );
+        }
+
+        return response(401, login("Password non corretta."));
+      }
+
+      if (!loggedIn) {
+        return response(401, login("Accedi nuovamente."));
+      }
+
+      const id = params.get("id") || "";
+      const titolo = (params.get("titolo") || "").trim();
+      const messaggio = (params.get("messaggio") || "").trim();
+
+      if (action === "publish" || action === "edit") {
+        if (!titolo || !messaggio || titolo.length > 200 || messaggio.length > 10000) {
+          return response(400, "<h2>Dati non validi</h2><p>Controlla titolo e messaggio.</p>");
+        }
+      }
+
+      if (action === "publish") {
+        await db().query(
+          "INSERT INTO comunicazioni (titolo, messaggio, pubblicata) VALUES ($1, $2, TRUE)",
+          [titolo, messaggio]
+        );
+        return redirect();
+      }
+
+      if (action === "edit" || action === "delete") {
+        if (!/^[1-9]\d{0,18}$/.test(id)) {
+          return response(400, "<h2>Identificativo non valido</h2>");
+        }
+      }
+
+      if (action === "edit") {
+        await db().query(
+          "UPDATE comunicazioni SET titolo=$1, messaggio=$2 WHERE id=$3",
+          [titolo, messaggio, id]
+        );
+        return redirect();
+      }
+
+      if (action === "delete") {
+        await db().query(
+          "DELETE FROM comunicazioni WHERE id=$1",
+          [id]
+        );
+        return redirect();
+      }
+
+      return response(400, "<h2>Richiesta non valida</h2>");
     }
 
-    return response(400, "<h1>Richiesta non valida</h1>");
-  }
+    if (event.httpMethod !== "GET") {
+      return response(405, "<h2>Metodo non consentito</h2>");
+    }
 
-  if (event.httpMethod !== "GET") {
-    return response(405, "<h1>Metodo non consentito</h1>");
-  }
+    if (!loggedIn) {
+      return response(200, login());
+    }
 
-  if (loggedIn) {
-    return response(200,
-      `<h1>Benvenuto, Presidente!</h1>
-      <p>Questa è la tua area personale di amministrazione.</p>
-      <p>Presto potrai gestire le comunicazioni del Club direttamente da qui.</p>
-      <form method="post"><input type="hidden" name="action" value="logout">
-      <button>Esci</button></form>`);
-  }
+    return response(200, await dashboard());
 
-  return response(200,
-    `<h1>Accesso amministratore</h1>
-    <p>Area riservata alla gestione del Gentlemen's Golf Club.</p>
-    <form method="post">
-    <input type="hidden" name="action" value="login">
-    <input type="password" name="password" placeholder="Password amministratore" required>
-    <button>Accedi</button></form>`);
+  } catch (error) {
+    console.error("Errore amministrazione:", error.code || "database");
+    return response(503,
+      `<h2>Servizio temporaneamente non disponibile</h2>
+      <p>Impossibile completare l'operazione. Riprova più tardi.</p>
+      <a class="btn" href="${PATH}">Torna al pannello</a>
+      ${logout}`);
+  }
 };
