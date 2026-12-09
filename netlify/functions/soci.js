@@ -2,7 +2,7 @@ const crypto = require('node:crypto');
 const { Pool } = require('pg');
 
 let pool;
-function docDb(){if(!pool) pool=new Pool({connectionString:process.env.DATABASE_URL,max:2,connectionTimeoutMillis:5000,idleTimeoutMillis:10000});return pool;}
+function docDb(){if(!pool) { pool=new Pool({connectionString:process.env.DATABASE_URL,max:2,connectionTimeoutMillis:5000,idleTimeoutMillis:10000}); pool.on("error", err => console.error("Connessione database interrotta:", err.code || "database")); }return pool;}
 async function loadDocumenti(){try{const {rows}=await docDb().query('SELECT id,titolo,descrizione FROM documenti WHERE pubblicato=TRUE ORDER BY data_pubblicazione DESC,id DESC');return rows.map(r=>`<article style="border-top:1px solid #ddd;padding:18px 0"><h3>${esc(r.titolo)}</h3><p>${esc(r.descrizione)}</p><a href="/area-soci.html?pdf=${esc(r.id)}">Scarica PDF</a></article>`).join('') || '<p>Nessun documento presente.</p>';}catch(e){return '<p>Documenti temporaneamente non disponibili.</p>';}}
 async function downloadPDF(id){if(!/^[1-9]\d{0,18}$/.test(id))return response(400,'Richiesta non valida');try{const {rows}=await docDb().query('SELECT contenuto,nome_file FROM documenti WHERE id=$1 AND pubblicato=TRUE',[id]);if(!rows.length)return response(404,'Documento non trovato');const r=rows[0];return {statusCode:200,isBase64Encoded:true,body:r.contenuto.toString('base64'),headers:{'Content-Type':'application/pdf','Content-Disposition':`attachment; filename="${String(r.nome_file).replace(/[^a-zA-Z0-9._-]/g,'_') || 'documento.pdf'}"`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}};}catch(e){return response(503,'Documento temporaneamente non disponibile');}}
 
@@ -20,6 +20,7 @@ async function loadComunicazioni() {
         connectionTimeoutMillis: 5000,
         idleTimeoutMillis: 10000
       });
+      pool.on("error", err => console.error("Connessione database interrotta:", err.code || "database"));
     }
 
     const result = await pool.query(
