@@ -157,7 +157,7 @@ const members = async (section = '') => {
         <div style="font-size:36px;margin:20px 0">⚑</div>
         <h3>Prossima Gentlemen’s Cup</h3>
         <p>Programma e informazioni sulla prossima edizione.</p>
-        <a style="${linkStyle}" href="/area-soci.html?sezione=torneo">
+        <a style="${linkStyle}" href="/.netlify/functions/soci?sezione=torneo">
           Accedi →
         </a>
       </article>
