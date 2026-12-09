@@ -161,22 +161,29 @@ const logout = `<form method="post" action="${PATH}">
 <button>Esci dall'amministrazione</button>
 </form>`;
 
-async function dashboard() {
-  try {
-    await db().query(`CREATE TABLE IF NOT EXISTS documenti (
-      id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-      titolo TEXT NOT NULL,
-      descrizione TEXT NOT NULL DEFAULT '',
-      nome_file TEXT NOT NULL,
-      contenuto BYTEA NOT NULL,
-      data_pubblicazione TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      pubblicato BOOLEAN NOT NULL DEFAULT TRUE,
-      CHECK (octet_length(contenuto) <= 2097152)
-    )`);
-  } catch (error) {
-    console.error("Creazione tabella documenti:", error.code || "database");
-  }
+async function documentiAdmin() {
+  const {rows} = await db().query("SELECT id,titolo,descrizione,nome_file FROM documenti ORDER BY id DESC");
+  const fields = `<label>Titolo</label><input name="titolo" maxlength="200" required><label>Descrizione</label><textarea name="descrizione" maxlength="2000"></textarea><label>PDF (massimo 2 MB)</label><input type="file" name="pdf" accept="application/pdf,.pdf" required>`;
+  return `<hr><h2>Gestione documenti del Club</h2><form method="post" enctype="multipart/form-data" action="${PATH}?documento=nuovo">${fields}<button>Pubblica PDF</button></form>` + rows.map(r => `<article><h3>${esc(r.titolo)}</h3><p>${esc(r.descrizione)}</p><small>${esc(r.nome_file)}</small><details><summary>Sostituisci documento</summary><form method="post" enctype="multipart/form-data" action="${PATH}?documento=${esc(r.id)}">${fields}<button>Sostituisci PDF</button></form></details><details><summary>Elimina documento</summary><form method="post" action="${PATH}"><input type="hidden" name="action" value="delete_doc"><input type="hidden" name="id" value="${esc(r.id)}"><button class="danger">Conferma eliminazione</button></form></details></article>`).join('');
+}
+async function uploadDocumento(event) {
+  const id = event.queryStringParameters?.documento;
+  if (id !== 'nuovo' && !/^[1-9]\d{0,18}$/.test(id || '')) return response(400,'<h2>Identificativo non valido</h2>');
+  const raw = Buffer.from(event.body || '', event.isBase64Encoded ? 'base64' : 'utf8');
+  if (raw.length > 2200000) return response(413,'<h2>File troppo grande</h2>');
+  let form;
+  try { form = await new Response(raw,{headers:{'Content-Type':event.headers['content-type'] || ''}}).formData(); } catch { return response(400,'<h2>Modulo non valido</h2>'); }
+  const titolo = String(form.get('titolo') || '').trim(), descrizione = String(form.get('descrizione') || '').trim(), file = form.get('pdf');
+  if (!titolo || titolo.length > 200 || descrizione.length > 2000 || !file || typeof file.arrayBuffer !== 'function' || file.size > 2097152) return response(400,'<h2>Dati o dimensione non validi</h2>');
+  const bytes = Buffer.from(await file.arrayBuffer());
+  if (bytes.subarray(0,5).toString() !== '%PDF-') return response(400,'<h2>Seleziona un PDF valido</h2>');
+  const nome = String(file.name || 'documento.pdf').slice(0,200);
+  if (id === 'nuovo') await db().query('INSERT INTO documenti(titolo,descrizione,nome_file,contenuto) VALUES($1,$2,$3,$4)',[titolo,descrizione,nome,bytes]);
+  else await db().query('UPDATE documenti SET titolo=$1,descrizione=$2,nome_file=$3,contenuto=$4,data_pubblicazione=NOW() WHERE id=$5',[titolo,descrizione,nome,bytes,id]);
+  return redirect();
+}
 
+async function dashboard() {
   const result = await db().query(
     "SELECT id, titolo, messaggio, data_pubblicazione, pubblicata FROM comunicazioni ORDER BY data_pubblicazione DESC, id DESC"
   );
@@ -230,7 +237,7 @@ async function dashboard() {
   <hr>
   <h2>Archivio delle comunicazioni</h2>
   ${archive || "<p>Nessuna comunicazione presente.</p>"}
-  <hr>${logout}`;
+  ${await documentiAdmin()}<hr>${logout}`;
 }
 
 exports.handler = async event => {
@@ -252,6 +259,10 @@ exports.handler = async event => {
         return response(403, "<h2>Richiesta non autorizzata</h2>");
       }
 
+      if (event.queryStringParameters?.documento) {
+        if (!loggedIn) return response(401, login("Accedi nuovamente."));
+        return await uploadDocumento(event);
+      }
       const body = Buffer.from(
         event.body || "",
         event.isBase64Encoded ? "base64" : "utf8"
@@ -293,6 +304,11 @@ exports.handler = async event => {
       const titolo = (params.get("titolo") || "").trim();
       const messaggio = (params.get("messaggio") || "").trim();
 
+      if (action === "delete_doc") {
+        if (!/^[1-9]\d{0,18}$/.test(id)) return response(400,"<h2>Identificativo non valido</h2>");
+        await db().query("DELETE FROM documenti WHERE id=$1",[id]);
+        return redirect();
+      }
       if (action === "publish" || action === "edit") {
         if (!titolo || !messaggio || titolo.length > 200 || messaggio.length > 10000) {
           return response(400, "<h2>Dati non validi</h2><p>Controlla titolo e messaggio.</p>");
